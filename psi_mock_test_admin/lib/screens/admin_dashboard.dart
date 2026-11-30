@@ -27,6 +27,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   // Search in students
   String _studentSearch = '';
 
+  // Exam filter for Syllabus & Subjects Editor
+  String _syllabusExamFilter = 'gujarat_psi';
+
   // Social Links Controllers
   late final TextEditingController _websiteCtrl;
   late final TextEditingController _whatsappCtrl;
@@ -485,12 +488,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         backgroundColor: Colors.white,
         selectedItemColor: const Color(0xFF0D253F),
         unselectedItemColor: Colors.grey,
-        selectedFontSize: 11,
-        unselectedFontSize: 10,
+        selectedFontSize: 10,
+        unselectedFontSize: 9.5,
         selectedLabelStyle: const TextStyle(fontWeight: FontWeight.bold),
         items: const [
           BottomNavigationBarItem(icon: Icon(Icons.dashboard_outlined), activeIcon: Icon(Icons.dashboard), label: 'ડેશબોર્ડ'),
           BottomNavigationBarItem(icon: Icon(Icons.people_outline), activeIcon: Icon(Icons.people), label: 'વિદ્યાર્થીઓ'),
+          BottomNavigationBarItem(icon: Icon(Icons.menu_book_outlined), activeIcon: Icon(Icons.menu_book), label: 'સિલેબસ'),
           BottomNavigationBarItem(icon: Icon(Icons.quiz_outlined), activeIcon: Icon(Icons.quiz), label: 'MCQs બેંક'),
           BottomNavigationBarItem(icon: Icon(Icons.payments_outlined), activeIcon: Icon(Icons.payments), label: 'UPI ઉપાડ'),
           BottomNavigationBarItem(icon: Icon(Icons.cloud_sync_outlined), activeIcon: Icon(Icons.cloud_sync), label: 'સેટિંગ્સ'),
@@ -506,10 +510,12 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       case 1:
         return _buildStudentsTab();
       case 2:
-        return _buildQuestionsManagerTab();
+        return _buildSyllabusTab();
       case 3:
-        return _buildWithdrawalsTab();
+        return _buildQuestionsManagerTab();
       case 4:
+        return _buildWithdrawalsTab();
+      case 5:
         return _buildSettingsTab();
       default:
         return _buildOverviewTab();
@@ -718,7 +724,450 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 
-  // TAB 2: QUESTIONS & MOCK TESTS MANAGER (DYNAMIC 1-100+ TESTS, 200+ MCQS)
+  // TAB 2: SYLLABUS, SUBJECTS & TOPICS EDITOR (LIVE FIREBASE)
+  Widget _buildSyllabusTab() {
+    final subjects = _adminData.syllabusSubjects.where((s) {
+      final exId = s['exam_id']?.toString() ?? 'gujarat_lrd';
+      if (_syllabusExamFilter == 'gujarat_psi') {
+        return exId == 'gujarat_psi' || exId == 'psi';
+      }
+      return exId == 'gujarat_lrd' || exId == 'constable';
+    }).toList();
+
+    return RefreshIndicator(
+      onRefresh: () async {
+        await _adminData.fetchRealSyllabusAndTopics();
+        if (mounted) setState(() {});
+      },
+      child: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(12),
+            color: Colors.white,
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: ChoiceChip(
+                        label: const Center(child: Text('PSI / ASI સિલેબસ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold))),
+                        selected: _syllabusExamFilter == 'gujarat_psi',
+                        selectedColor: const Color(0xFF0D253F),
+                        labelStyle: TextStyle(
+                          color: _syllabusExamFilter == 'gujarat_psi' ? Colors.white : const Color(0xFF0D253F),
+                        ),
+                        onSelected: (_) => setState(() => _syllabusExamFilter = 'gujarat_psi'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: ChoiceChip(
+                        label: const Center(child: Text('કોન્સ્ટેબલ / LRD', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold))),
+                        selected: _syllabusExamFilter == 'gujarat_lrd',
+                        selectedColor: const Color(0xFF0D253F),
+                        labelStyle: TextStyle(
+                          color: _syllabusExamFilter == 'gujarat_lrd' ? Colors.white : const Color(0xFF0D253F),
+                        ),
+                        onSelected: (_) => setState(() => _syllabusExamFilter = 'gujarat_lrd'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'કુલ વિષયો: ${subjects.length} (એડિટ કરવા માટે ✏️ દબાવો)',
+                      style: TextStyle(fontSize: 11.5, color: Colors.grey[700], fontWeight: FontWeight.w600),
+                    ),
+                    TextButton.icon(
+                      icon: const Icon(Icons.auto_fix_high, size: 16, color: Color(0xFF1976D2)),
+                      label: const Text('સત્તાવાર રી-સીડ', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
+                      onPressed: _seedOfficialSyllabus,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: subjects.isEmpty
+                ? Center(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(Icons.menu_book_outlined, size: 48, color: Colors.grey),
+                        const SizedBox(height: 12),
+                        const Text('કોઈ વિષયો મળ્યા નથી.', style: TextStyle(fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 8),
+                        ElevatedButton.icon(
+                          onPressed: _seedOfficialSyllabus,
+                          icon: const Icon(Icons.cloud_upload),
+                          label: const Text('સત્તાવાર સિલેબસ સીડ કરો'),
+                        ),
+                      ],
+                    ),
+                  )
+                : ListView.builder(
+                    padding: const EdgeInsets.all(12),
+                    itemCount: subjects.length,
+                    itemBuilder: (context, idx) {
+                      final sub = subjects[idx];
+                      final subId = sub['id'].toString();
+                      final subTitle = sub['title']?.toString() ?? '';
+                      final subTitleGuj = sub['title_gujarati']?.toString() ?? subTitle;
+                      final marks = sub['official_marks'] as int? ?? 10;
+                      final order = sub['order'] as int? ?? (idx + 1);
+                      final topics = _adminData.syllabusTopics[subId] ?? [];
+                      final hasCorruptedSub = subTitleGuj.contains('???') || subTitle.contains('???');
+
+                      return Card(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        child: ExpansionTile(
+                          tilePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                          leading: CircleAvatar(
+                            radius: 16,
+                            backgroundColor: hasCorruptedSub ? Colors.red.withOpacity(0.15) : const Color(0xFF0D253F).withOpacity(0.1),
+                            child: Text(
+                              '$order',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                                color: hasCorruptedSub ? Colors.red : const Color(0xFF0D253F),
+                              ),
+                            ),
+                          ),
+                          title: Text(
+                            subTitleGuj.isNotEmpty ? subTitleGuj : subTitle,
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13.5,
+                              color: hasCorruptedSub ? Colors.red : const Color(0xFF0D253F),
+                            ),
+                          ),
+                          subtitle: Text(
+                            '$subTitle • $marks ગુણ • ${topics.length} ટોપિક્સ',
+                            style: TextStyle(fontSize: 11, color: Colors.grey[600]),
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                icon: const Icon(Icons.edit, color: Color(0xFF1976D2), size: 20),
+                                tooltip: 'વિષય એડિટ કરો',
+                                onPressed: () => _openEditSubjectDialog(sub),
+                              ),
+                              const Icon(Icons.expand_more),
+                            ],
+                          ),
+                          children: [
+                            const Divider(height: 1),
+                            ...topics.map((t) {
+                              final tId = t['id'].toString();
+                              final tTitleGuj = t['title_gujarati']?.toString() ?? '';
+                              final tTitle = t['title']?.toString() ?? '';
+                              final tOrder = t['order'] as int? ?? 1;
+                              final isCorrupted = tTitleGuj.contains('???') || tTitle.contains('???');
+
+                              return ListTile(
+                                dense: true,
+                                leading: Text(
+                                  '$tOrder.',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    color: isCorrupted ? Colors.red : const Color(0xFF0D253F),
+                                  ),
+                                ),
+                                title: Text(
+                                  tTitleGuj.isNotEmpty ? tTitleGuj : tTitle,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    color: isCorrupted ? Colors.red : Colors.black87,
+                                    fontWeight: isCorrupted ? FontWeight.bold : FontWeight.normal,
+                                  ),
+                                ),
+                                subtitle: tTitle.isNotEmpty && tTitle != tTitleGuj
+                                    ? Text(tTitle, style: TextStyle(fontSize: 10.5, color: Colors.grey[600]))
+                                    : null,
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    IconButton(
+                                      icon: const Icon(Icons.edit_outlined, size: 18, color: Color(0xFF1976D2)),
+                                      tooltip: 'ટોપિક એડિટ કરો',
+                                      onPressed: () => _openEditTopicDialog(subId, t),
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(Icons.delete_outline, size: 18, color: Colors.redAccent),
+                                      tooltip: 'ટોપિક કાઢી નાખો',
+                                      onPressed: () async {
+                                        final confirm = await showDialog<bool>(
+                                          context: context,
+                                          builder: (ctx) => AlertDialog(
+                                            title: const Text('ટોપિક ડિલીટ કરો?'),
+                                            content: Text('શું તમે "$tTitleGuj" ને ડિલીટ કરવા માંગો છો?'),
+                                            actions: [
+                                              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('રદ કરો')),
+                                              ElevatedButton(
+                                                style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent, foregroundColor: Colors.white),
+                                                onPressed: () => Navigator.pop(ctx, true),
+                                                child: const Text('ડિલીટ કરો'),
+                                              ),
+                                            ],
+                                          ),
+                                        );
+                                        if (confirm == true) {
+                                          await _adminData.deleteSyllabusTopic(subId, tId);
+                                          if (mounted) setState(() {});
+                                        }
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }),
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
+                              child: OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(double.infinity, 38),
+                                  foregroundColor: const Color(0xFF0D253F),
+                                ),
+                                icon: const Icon(Icons.add, size: 18),
+                                label: const Text('આ વિષયમાં નવો ટોપિક ઉમેરો'),
+                                onPressed: () => _openAddTopicDialog(subId, sub['exam_id']?.toString() ?? _syllabusExamFilter, topics.length + 1),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _openEditSubjectDialog(Map<String, dynamic> sub) {
+    final gujCtrl = TextEditingController(text: sub['title_gujarati']?.toString() ?? '');
+    final engCtrl = TextEditingController(text: sub['title']?.toString() ?? '');
+    final marksCtrl = TextEditingController(text: (sub['official_marks'] ?? 10).toString());
+    final orderCtrl = TextEditingController(text: (sub['order'] ?? 1).toString());
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text('વિષય (Subject) એડિટ કરો', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: gujCtrl,
+                decoration: const InputDecoration(labelText: 'ગુજરાતી નામ (Title Gujarati)', border: OutlineInputBorder()),
+                maxLines: 2,
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: engCtrl,
+                decoration: const InputDecoration(labelText: 'અંગ્રેજી નામ (Title English)', border: OutlineInputBorder()),
+                maxLines: 2,
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: marksCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(labelText: 'ગુણ (Marks)', border: OutlineInputBorder()),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextField(
+                      controller: orderCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(labelText: 'ક્રમ (Order)', border: OutlineInputBorder()),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('રદ કરો')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D253F), foregroundColor: Colors.white),
+            onPressed: () async {
+              final guj = gujCtrl.text.trim();
+              final eng = engCtrl.text.trim();
+              if (guj.isEmpty && eng.isEmpty) return;
+              Navigator.pop(ctx);
+              final ok = await _adminData.updateSyllabusSubject(
+                subjectId: sub['id'].toString(),
+                title: eng.isNotEmpty ? eng : guj,
+                titleGujarati: guj.isNotEmpty ? guj : eng,
+                officialMarks: int.tryParse(marksCtrl.text.trim()) ?? 10,
+                order: int.tryParse(orderCtrl.text.trim()) ?? 1,
+              );
+              if (mounted) {
+                setState(() {});
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    backgroundColor: ok ? const Color(0xFF2E7D32) : Colors.red,
+                    content: Text(ok ? 'વિષય Firebase માં અપડેટ થઈ ગયો! ✅' : 'અપડેટ કરવામાં ભૂલ આવી.'),
+                  ),
+                );
+              }
+            },
+            child: const Text('સેવ કરો'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _openEditTopicDialog(String subjectId, Map<String, dynamic> topic) {
+    final gujCtrl = TextEditingController(text: topic['title_gujarati']?.toString() ?? '');
+    final engCtrl = TextEditingController(text: topic['title']?.toString() ?? '');
+    final orderCtrl = TextEditingController(text: (topic['order'] ?? 1).toString());
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text('ટોપિક (Topic) એડિટ કરો', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: gujCtrl,
+                decoration: const InputDecoration(labelText: 'ટોપિકનું ગુજરાતી નામ', border: OutlineInputBorder()),
+                maxLines: 3,
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: engCtrl,
+                decoration: const InputDecoration(labelText: 'ટોપિકનું અંગ્રેજી/બીજું નામ', border: OutlineInputBorder()),
+                maxLines: 2,
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: orderCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'ક્રમ (Order)', border: OutlineInputBorder()),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('રદ કરો')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D253F), foregroundColor: Colors.white),
+            onPressed: () async {
+              final guj = gujCtrl.text.trim();
+              final eng = engCtrl.text.trim();
+              if (guj.isEmpty && eng.isEmpty) return;
+              Navigator.pop(ctx);
+              final ok = await _adminData.updateSyllabusTopic(
+                topicId: topic['id'].toString(),
+                subjectId: subjectId,
+                title: eng.isNotEmpty ? eng : guj,
+                titleGujarati: guj.isNotEmpty ? guj : eng,
+                order: int.tryParse(orderCtrl.text.trim()) ?? 1,
+              );
+              if (mounted) {
+                setState(() {});
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    backgroundColor: ok ? const Color(0xFF2E7D32) : Colors.red,
+                    content: Text(ok ? 'ટોપિક Firebase માં અપડેટ થઈ ગયો! ✅' : 'અપડેટ કરવામાં ભૂલ આવી.'),
+                  ),
+                );
+              }
+            },
+            child: const Text('સેવ કરો'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _openAddTopicDialog(String subjectId, String examId, int nextOrder) {
+    final gujCtrl = TextEditingController();
+    final engCtrl = TextEditingController();
+    final orderCtrl = TextEditingController(text: nextOrder.toString());
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text('નવો ટોપિક ઉમેરો', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: gujCtrl,
+                decoration: const InputDecoration(labelText: 'ટોપિકનું ગુજરાતી નામ', border: OutlineInputBorder()),
+                maxLines: 3,
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: engCtrl,
+                decoration: const InputDecoration(labelText: 'અંગ્રેજી નામ (વૈકલ્પિક)', border: OutlineInputBorder()),
+                maxLines: 2,
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: orderCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'ક્રમ (Order)', border: OutlineInputBorder()),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('રદ કરો')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D253F), foregroundColor: Colors.white),
+            onPressed: () async {
+              final guj = gujCtrl.text.trim();
+              final eng = engCtrl.text.trim();
+              if (guj.isEmpty && eng.isEmpty) return;
+              Navigator.pop(ctx);
+              final ok = await _adminData.addSyllabusTopic(
+                subjectId: subjectId,
+                examId: examId,
+                title: eng.isNotEmpty ? eng : guj,
+                titleGujarati: guj.isNotEmpty ? guj : eng,
+                order: int.tryParse(orderCtrl.text.trim()) ?? nextOrder,
+              );
+              if (mounted) {
+                setState(() {});
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    backgroundColor: ok ? const Color(0xFF2E7D32) : Colors.red,
+                    content: Text(ok ? 'નવો ટોપિક ઉમેરાઈ ગયો! ✅' : 'ટોપિક ઉમેરવામાં ભૂલ આવી.'),
+                  ),
+                );
+              }
+            },
+            child: const Text('ઉમેરો'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // TAB 3: QUESTIONS & MOCK TESTS MANAGER (DYNAMIC 1-100+ TESTS, 200+ MCQS)
   Widget _buildQuestionsManagerTab() {
     if (_adminData.tests.isNotEmpty && !_adminData.tests.any((t) => t['id'] == _selectedTestId)) {
       _selectedTestId = _adminData.tests.first['id'] as String;
@@ -971,7 +1420,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
 
     final res = await _adminData.seedOfficialSyllabus();
+    await _adminData.fetchRealSyllabusAndTopics();
     if (mounted) {
+      setState(() {});
       Navigator.pop(context);
       showDialog(
         context: context,

@@ -54,6 +54,10 @@ class AdminDataManager {
   // Real Withdrawal Requests List - 100% from Firestore `withdrawals`
   final List<Map<String, dynamic>> withdrawals = [];
 
+  // Real Syllabus Subjects & Topics - 100% from Firestore `syllabus` & `syllabus_topics`
+  final List<Map<String, dynamic>> syllabusSubjects = [];
+  final Map<String, List<Map<String, dynamic>>> syllabusTopics = {};
+
   // Dynamic Social & Website links
   Map<String, String> socialLinks = {
     'website': 'https://gujaratpoliceprep.in',
@@ -466,6 +470,57 @@ class AdminDataManager {
     }
   }
 
+  Future<void> fetchRealSyllabusAndTopics() async {
+    List<Map<String, dynamic>> subDocs = await _firestoreList('syllabus', pageSize: 100);
+    if (subDocs.isEmpty) {
+      subDocs = await _firestoreList('subjects', pageSize: 100);
+    }
+    List<Map<String, dynamic>> topicDocs = await _firestoreList('syllabus_topics', pageSize: 500);
+    if (topicDocs.isEmpty) {
+      topicDocs = await _firestoreList('topics', pageSize: 500);
+    }
+
+    syllabusSubjects.clear();
+    syllabusTopics.clear();
+
+    for (final s in subDocs) {
+      final id = s['id']?.toString() ?? '';
+      if (id.isEmpty) continue;
+      syllabusSubjects.add({
+        'id': id,
+        'exam_id': s['exam_id']?.toString() ?? 'gujarat_lrd',
+        'title': s['title']?.toString() ?? '',
+        'title_gujarati': s['title_gujarati']?.toString() ?? s['title']?.toString() ?? '',
+        'official_marks': (s['official_marks'] as num?)?.toInt() ??
+            (s['total_marks_weightage'] as num?)?.toInt() ??
+            10,
+        'order': (s['subject_order'] as num?)?.toInt() ?? (s['order'] as num?)?.toInt() ?? 99,
+        'icon_name': s['icon_name']?.toString() ?? 'menu_book',
+      });
+      syllabusTopics[id] = [];
+    }
+
+    syllabusSubjects.sort((a, b) => (a['order'] as int).compareTo(b['order'] as int));
+
+    for (final t in topicDocs) {
+      final tId = t['id']?.toString() ?? '';
+      final subId = (t['syllabus_id'] ?? t['subject_id'])?.toString() ?? '';
+      if (tId.isEmpty || subId.isEmpty) continue;
+      syllabusTopics.putIfAbsent(subId, () => []).add({
+        'id': tId,
+        'subject_id': subId,
+        'exam_id': t['exam_id']?.toString() ?? 'gujarat_lrd',
+        'title': t['title']?.toString() ?? '',
+        'title_gujarati': t['title_gujarati']?.toString() ?? t['title']?.toString() ?? '',
+        'order': (t['topic_order'] as num?)?.toInt() ?? (t['order'] as num?)?.toInt() ?? 99,
+      });
+    }
+
+    for (final list in syllabusTopics.values) {
+      list.sort((a, b) => (a['order'] as int).compareTo(b['order'] as int));
+    }
+  }
+
   Future<void> loadAllData() async {
     isLoading = true;
     try {
@@ -475,6 +530,7 @@ class AdminDataManager {
         fetchRealWithdrawals(),
         fetchRealQuestions(),
         fetchSocialLinks(),
+        fetchRealSyllabusAndTopics(),
       ]);
     } catch (_) {}
     isLoading = false;
@@ -1144,5 +1200,118 @@ $code,"$title",1,180,200,2,"$subj","$topic","જો CAT = 24 અને DOG = 26 
       'created_at': DateTime.now().toIso8601String(),
     });
     return true;
+  }
+
+  /// Update Subject title, Gujarati title, marks and order in both `syllabus` & `subjects`
+  Future<bool> updateSyllabusSubject({
+    required String subjectId,
+    required String title,
+    required String titleGujarati,
+    required int officialMarks,
+    required int order,
+  }) async {
+    final payload = {
+      'title': title.trim(),
+      'title_gujarati': titleGujarati.trim(),
+      'official_marks': officialMarks,
+      'total_marks_weightage': officialMarks,
+      'subject_order': order,
+      'order': order,
+    };
+    final ok1 = await _firestoreSet('syllabus', subjectId, payload);
+    final ok2 = await _firestoreSet('subjects', subjectId, payload);
+
+    if (ok1 || ok2) {
+      final idx = syllabusSubjects.indexWhere((s) => s['id'] == subjectId);
+      if (idx >= 0) {
+        syllabusSubjects[idx]['title'] = title.trim();
+        syllabusSubjects[idx]['title_gujarati'] = titleGujarati.trim();
+        syllabusSubjects[idx]['official_marks'] = officialMarks;
+        syllabusSubjects[idx]['order'] = order;
+        syllabusSubjects.sort((a, b) => (a['order'] as int).compareTo(b['order'] as int));
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /// Update Topic title, Gujarati title and order in both `syllabus_topics` & `topics`
+  Future<bool> updateSyllabusTopic({
+    required String topicId,
+    required String subjectId,
+    required String title,
+    required String titleGujarati,
+    required int order,
+  }) async {
+    final payload = {
+      'title': title.trim(),
+      'title_gujarati': titleGujarati.trim(),
+      'topic_order': order,
+      'order': order,
+    };
+    final ok1 = await _firestoreSet('syllabus_topics', topicId, payload);
+    final ok2 = await _firestoreSet('topics', topicId, payload);
+
+    if (ok1 || ok2) {
+      final list = syllabusTopics[subjectId];
+      if (list != null) {
+        final idx = list.indexWhere((t) => t['id'] == topicId);
+        if (idx >= 0) {
+          list[idx]['title'] = title.trim();
+          list[idx]['title_gujarati'] = titleGujarati.trim();
+          list[idx]['order'] = order;
+          list.sort((a, b) => (a['order'] as int).compareTo(b['order'] as int));
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /// Add a new Topic under a Subject in both `syllabus_topics` & `topics`
+  Future<bool> addSyllabusTopic({
+    required String subjectId,
+    required String examId,
+    required String title,
+    required String titleGujarati,
+    required int order,
+  }) async {
+    final topicId = '${subjectId}_t_${DateTime.now().millisecondsSinceEpoch}';
+    final payload = {
+      'id': topicId,
+      'topic_id': topicId,
+      'subject_id': subjectId,
+      'syllabus_id': subjectId,
+      'exam_id': examId,
+      'title': title.trim(),
+      'title_gujarati': titleGujarati.trim(),
+      'topic_order': order,
+      'order': order,
+    };
+    final ok1 = await _firestoreSet('syllabus_topics', topicId, payload);
+    final ok2 = await _firestoreSet('topics', topicId, payload);
+
+    if (ok1 || ok2) {
+      final list = syllabusTopics.putIfAbsent(subjectId, () => []);
+      list.add({
+        'id': topicId,
+        'subject_id': subjectId,
+        'exam_id': examId,
+        'title': title.trim(),
+        'title_gujarati': titleGujarati.trim(),
+        'order': order,
+      });
+      list.sort((a, b) => (a['order'] as int).compareTo(b['order'] as int));
+      return true;
+    }
+    return false;
+  }
+
+  /// Delete a Topic from both `syllabus_topics` & `topics`
+  Future<bool> deleteSyllabusTopic(String subjectId, String topicId) async {
+    final ok1 = await _firestoreDelete('syllabus_topics', topicId);
+    final ok2 = await _firestoreDelete('topics', topicId);
+    syllabusTopics[subjectId]?.removeWhere((t) => t['id'] == topicId);
+    return ok1 || ok2;
   }
 }
