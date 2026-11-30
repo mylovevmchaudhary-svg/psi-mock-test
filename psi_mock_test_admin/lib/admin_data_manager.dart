@@ -470,55 +470,92 @@ class AdminDataManager {
     }
   }
 
+  int _safeInt(dynamic val, [int fallback = 0]) {
+    if (val is int) return val;
+    if (val is num) return val.toInt();
+    if (val is String) return int.tryParse(val.trim()) ?? fallback;
+    return fallback;
+  }
+
   Future<void> fetchRealSyllabusAndTopics() async {
-    List<Map<String, dynamic>> subDocs = await _firestoreList('syllabus', pageSize: 100);
-    if (subDocs.isEmpty) {
-      subDocs = await _firestoreList('subjects', pageSize: 100);
-    }
-    List<Map<String, dynamic>> topicDocs = await _firestoreList('syllabus_topics', pageSize: 500);
-    if (topicDocs.isEmpty) {
-      topicDocs = await _firestoreList('topics', pageSize: 500);
-    }
+    try {
+      List<Map<String, dynamic>> subDocs = await _firestoreList('syllabus', pageSize: 100);
+      if (subDocs.isEmpty) {
+        subDocs = await _firestoreList('subjects', pageSize: 100);
+      }
+      List<Map<String, dynamic>> topicDocs = await _firestoreList('syllabus_topics', pageSize: 500);
+      if (topicDocs.isEmpty) {
+        topicDocs = await _firestoreList('topics', pageSize: 500);
+      }
 
-    syllabusSubjects.clear();
-    syllabusTopics.clear();
+      syllabusSubjects.clear();
+      syllabusTopics.clear();
 
-    for (final s in subDocs) {
-      final id = s['id']?.toString() ?? '';
-      if (id.isEmpty) continue;
-      syllabusSubjects.add({
-        'id': id,
-        'exam_id': s['exam_id']?.toString() ?? 'gujarat_lrd',
-        'title': s['title']?.toString() ?? '',
-        'title_gujarati': s['title_gujarati']?.toString() ?? s['title']?.toString() ?? '',
-        'official_marks': (s['official_marks'] as num?)?.toInt() ??
-            (s['total_marks_weightage'] as num?)?.toInt() ??
-            10,
-        'order': (s['subject_order'] as num?)?.toInt() ?? (s['order'] as num?)?.toInt() ?? 99,
-        'icon_name': s['icon_name']?.toString() ?? 'menu_book',
-      });
-      syllabusTopics[id] = [];
-    }
+      if (subDocs.isNotEmpty) {
+        for (final s in subDocs) {
+          final id = s['id']?.toString() ?? '';
+          if (id.isEmpty) continue;
+          final marks = _safeInt(s['official_marks'], _safeInt(s['total_marks_weightage'], 10));
+          final order = _safeInt(s['subject_order'], _safeInt(s['order'], 99));
+          syllabusSubjects.add({
+            'id': id,
+            'exam_id': s['exam_id']?.toString() ?? 'gujarat_lrd',
+            'title': s['title']?.toString() ?? '',
+            'title_gujarati': s['title_gujarati']?.toString() ?? s['title']?.toString() ?? '',
+            'official_marks': marks,
+            'order': order,
+            'icon_name': s['icon_name']?.toString() ?? 'menu_book',
+          });
+          syllabusTopics[id] = [];
+        }
 
-    syllabusSubjects.sort((a, b) => (a['order'] as int).compareTo(b['order'] as int));
+        syllabusSubjects.sort((a, b) => (a['order'] as int).compareTo(b['order'] as int));
 
-    for (final t in topicDocs) {
-      final tId = t['id']?.toString() ?? '';
-      final subId = (t['syllabus_id'] ?? t['subject_id'])?.toString() ?? '';
-      if (tId.isEmpty || subId.isEmpty) continue;
-      syllabusTopics.putIfAbsent(subId, () => []).add({
-        'id': tId,
-        'subject_id': subId,
-        'exam_id': t['exam_id']?.toString() ?? 'gujarat_lrd',
-        'title': t['title']?.toString() ?? '',
-        'title_gujarati': t['title_gujarati']?.toString() ?? t['title']?.toString() ?? '',
-        'order': (t['topic_order'] as num?)?.toInt() ?? (t['order'] as num?)?.toInt() ?? 99,
-      });
-    }
+        for (final t in topicDocs) {
+          final tId = t['id']?.toString() ?? '';
+          final subId = (t['syllabus_id'] ?? t['subject_id'])?.toString() ?? '';
+          if (tId.isEmpty || subId.isEmpty) continue;
+          final tOrder = _safeInt(t['topic_order'], _safeInt(t['order'], 99));
+          syllabusTopics.putIfAbsent(subId, () => []).add({
+            'id': tId,
+            'subject_id': subId,
+            'exam_id': t['exam_id']?.toString() ?? 'gujarat_lrd',
+            'title': t['title']?.toString() ?? '',
+            'title_gujarati': t['title_gujarati']?.toString() ?? t['title']?.toString() ?? '',
+            'order': tOrder,
+          });
+        }
 
-    for (final list in syllabusTopics.values) {
-      list.sort((a, b) => (a['order'] as int).compareTo(b['order'] as int));
-    }
+        for (final list in syllabusTopics.values) {
+          list.sort((a, b) => (a['order'] as int).compareTo(b['order'] as int));
+        }
+      }
+
+      // Safe fallback to OfficialSyllabusMaster if remote fetch returned empty
+      if (syllabusSubjects.isEmpty) {
+        for (final exam in OfficialSyllabusMaster.allExams) {
+          for (final s in exam.subjects) {
+            syllabusSubjects.add({
+              'id': s.subjectId,
+              'exam_id': s.examId,
+              'title': s.subjectName,
+              'title_gujarati': s.subjectName,
+              'official_marks': s.officialMarks,
+              'order': s.subjectOrder,
+              'icon_name': s.getIconName(),
+            });
+            syllabusTopics[s.subjectId] = s.topics.map((t) => {
+              'id': t.topicId,
+              'subject_id': s.subjectId,
+              'exam_id': t.examId,
+              'title': t.topicName,
+              'title_gujarati': t.topicName,
+              'order': t.topicOrder,
+            }).toList();
+          }
+        }
+      }
+    } catch (_) {}
   }
 
   Future<void> loadAllData() async {

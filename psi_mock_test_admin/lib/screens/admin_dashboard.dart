@@ -29,6 +29,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
   // Exam filter for Syllabus & Subjects Editor
   String _syllabusExamFilter = 'gujarat_psi';
+  bool _isLoadingSyllabus = false;
 
   // Social Links Controllers
   late final TextEditingController _websiteCtrl;
@@ -483,7 +484,12 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       body: _buildSelectedTabContent(),
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: _currentIndex,
-        onTap: (idx) => setState(() => _currentIndex = idx),
+        onTap: (idx) {
+          setState(() => _currentIndex = idx);
+          if (idx == 2 && _adminData.syllabusSubjects.isEmpty && !_isLoadingSyllabus) {
+            _loadSyllabusOnly();
+          }
+        },
         type: BottomNavigationBarType.fixed,
         backgroundColor: Colors.white,
         selectedItemColor: const Color(0xFF0D253F),
@@ -724,6 +730,15 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 
+  Future<void> _loadSyllabusOnly() async {
+    if (_isLoadingSyllabus) return;
+    setState(() => _isLoadingSyllabus = true);
+    await _adminData.fetchRealSyllabusAndTopics();
+    if (mounted) {
+      setState(() => _isLoadingSyllabus = false);
+    }
+  }
+
   // TAB 2: SYLLABUS, SUBJECTS & TOPICS EDITOR (LIVE FIREBASE)
   Widget _buildSyllabusTab() {
     final subjects = _adminData.syllabusSubjects.where((s) {
@@ -735,10 +750,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     }).toList();
 
     return RefreshIndicator(
-      onRefresh: () async {
-        await _adminData.fetchRealSyllabusAndTopics();
-        if (mounted) setState(() {});
-      },
+      onRefresh: _loadSyllabusOnly,
       child: Column(
         children: [
           Container(
@@ -792,7 +804,18 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             ),
           ),
           Expanded(
-            child: subjects.isEmpty
+            child: (_isLoadingSyllabus || (_adminData.isLoading && subjects.isEmpty))
+                ? const Center(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        CircularProgressIndicator(color: Color(0xFF0D253F)),
+                        SizedBox(height: 12),
+                        Text('સિલેબસ અને ટોપિક્સ લોડ થઈ રહ્યા છે...', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                      ],
+                    ),
+                  )
+                : subjects.isEmpty
                 ? Center(
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
