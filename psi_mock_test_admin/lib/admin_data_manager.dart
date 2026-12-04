@@ -1104,30 +1104,37 @@ $code,"$title",1,180,200,2,"$subj","$topic","જો CAT = 24 અને DOG = 26 
     if (question['correct'] == 'E') correctIdx = 4;
 
     // 1. Insert into questions collection
-    final qSuccess = await _firestoreSet('questions', questionId, {
+    final examId = testId.toLowerCase().contains('psi') ? 'gujarat_psi' : 'gujarat_lrd';
+    final topicId = question['topic_id']?.toString() ?? '';
+    final qText = question['question']?.toString() ?? '';
+    final qHash = BulkMcqCsvEngine.computeHash(examId, topicId, qText);
+
+    final qSuccess = await _firestoreSetWithRetry('questions', questionId, {
       'id': questionId,
+      'question_hash': qHash,
       'test_id': testId,
-      'exam_id': testId.startsWith('psi') ? 'psi' : 'constable',
+      'exam_id': examId,
       'subject': question['subject'] ?? 'સામાન્ય જ્ઞાન',
       'topic': question['topic'] ?? '',
-      'question_text': question['question'] ?? '',
+      'question_text': qText,
       'options': optionsList,
       'correct_option_index': correctIdx,
       'explanation': question['explanation'] ?? '',
-      'topic_id': question['topic_id'] ?? '',
+      'topic_id': topicId,
       'created_at': DateTime.now().toIso8601String(),
     });
 
     if (!qSuccess) return false;
 
     // 2. Map in mock_test_questions collection
-    final mtqId = 'mtq_${DateTime.now().millisecondsSinceEpoch}';
+    final mtqId = 'mtq_${testId}_$questionId';
     final currentPos = (testQuestions[testId]?.length ?? 0) + 1;
-    await _firestoreSet('mock_test_questions', mtqId, {
+    await _firestoreSetWithRetry('mock_test_questions', mtqId, {
       'id': mtqId,
       'test_id': testId,
       'question_id': questionId,
       'position': currentPos,
+      'marks': 1.0,
       'created_at': DateTime.now().toIso8601String(),
     });
 
@@ -1136,10 +1143,15 @@ $code,"$title",1,180,200,2,"$subj","$topic","જો CAT = 24 અને DOG = 26 
 
     testQuestions.putIfAbsent(testId, () => []).add(qMap);
 
+    final newTotal = testQuestions[testId]?.length ?? 0;
     final testIdx = tests.indexWhere((t) => t['id'] == testId);
     if (testIdx >= 0) {
-      tests[testIdx]['totalMcqs'] = testQuestions[testId]?.length ?? 0;
+      tests[testIdx]['totalMcqs'] = newTotal;
     }
+    await _firestoreSetWithRetry('mock_tests', testId, {
+      'total_questions': newTotal,
+      'total_marks': newTotal,
+    });
 
     return true;
   }

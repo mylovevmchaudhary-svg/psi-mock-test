@@ -260,156 +260,248 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     final optECtrl = TextEditingController(text: editQuestion?['optionE'] ?? 'પ્રયાસ કરેલ નથી');
     final expCtrl = TextEditingController(text: editQuestion?['explanation'] ?? '');
     String selectedCorrect = editQuestion?['correct'] ?? 'A';
-    String selectedSubject = editQuestion?['subject'] ?? 'કાયદો';
+
+    // Build subject & topic options from live syllabus
+    final isPsiTest = _selectedTestId.toLowerCase().contains('psi');
+    final examSubjects = _adminData.syllabusSubjects.where((s) {
+      final ex = (s['exam_id'] ?? '').toString();
+      return isPsiTest ? (ex == 'gujarat_psi' || ex == 'psi') : (ex == 'gujarat_lrd' || ex == 'constable');
+    }).toList();
+
+    final subjectItems = <Map<String, String>>[];
+    for (final s in examSubjects) {
+      final id = s['id'].toString();
+      final name = (s['title_gujarati'] ?? s['title'] ?? id).toString();
+      subjectItems.add({'id': id, 'name': name});
+    }
+    if (subjectItems.isEmpty) {
+      subjectItems.addAll([
+        {'id': 'general', 'name': 'સામાન્ય જ્ઞાન'},
+        {'id': 'constitution', 'name': 'ભારતીય બંધારણ'},
+        {'id': 'reasoning', 'name': 'રીઝનિંગ'},
+      ]);
+    }
+
+    String selectedSubjectId = subjectItems.first['id']!;
+    String selectedSubject = editQuestion?['subject']?.toString() ?? subjectItems.first['name']!;
+    final matchedSub = subjectItems.where((s) => s['name'] == selectedSubject || s['id'] == selectedSubject);
+    if (matchedSub.isNotEmpty) {
+      selectedSubjectId = matchedSub.first['id']!;
+      selectedSubject = matchedSub.first['name']!;
+    } else {
+      subjectItems.insert(0, {'id': 'custom_sub', 'name': selectedSubject});
+      selectedSubjectId = 'custom_sub';
+    }
+
+    List<Map<String, String>> getTopicsForSubject(String subId) {
+      final rawTopics = _adminData.syllabusTopics[subId] ?? [];
+      return rawTopics
+          .map((t) => {
+                'id': t['id'].toString(),
+                'name': (t['title_gujarati'] ?? t['title'] ?? '').toString(),
+              })
+          .toList();
+    }
+
+    String selectedTopicId = editQuestion?['topic_id']?.toString() ?? '';
+    String selectedTopicName = editQuestion?['topic']?.toString() ?? '';
+    final initialTopics = getTopicsForSubject(selectedSubjectId);
+    if (selectedTopicId.isEmpty && initialTopics.isNotEmpty) {
+      selectedTopicId = initialTopics.first['id']!;
+      selectedTopicName = initialTopics.first['name']!;
+    }
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => Padding(
-          padding: EdgeInsets.only(
-            left: 20,
-            right: 20,
-            top: 20,
-            bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
-          ),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      editIndex != null ? 'પ્રશ્ન એડિટ કરો' : 'નવો પ્રશ્ન ઉમેરો (Add MCQ)',
-                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFF0D253F)),
-                    ),
-                    IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(ctx)),
-                  ],
-                ),
-                const Divider(),
-                TextField(
-                  controller: qCtrl,
-                  maxLines: 2,
-                  decoration: const InputDecoration(labelText: 'પ્રશ્ન (Question Text)', border: OutlineInputBorder()),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        value: selectedSubject,
-                        decoration: const InputDecoration(labelText: 'વિષય', border: OutlineInputBorder()),
-                        items: const [
-                          DropdownMenuItem(value: 'કાયદો', child: Text('કાયદો')),
-                          DropdownMenuItem(value: 'ભારતીય બંધારણ', child: Text('બંધારણ')),
-                          DropdownMenuItem(value: 'ગુજરાતનો ઇતિહાસ', child: Text('ઇતિહાસ')),
-                          DropdownMenuItem(value: 'ગુજરાતની ભૂગોળ', child: Text('ભૂગોળ')),
-                          DropdownMenuItem(value: 'રીઝનિંગ', child: Text('રીઝનિંગ')),
-                          DropdownMenuItem(value: 'સામાન્ય વિજ્ઞાન', child: Text('વિજ્ઞાન')),
-                          DropdownMenuItem(value: 'ગુજરાતી વ્યાકરણ', child: Text('ગુજરાતી')),
-                        ],
-                        onChanged: (val) => setModalState(() => selectedSubject = val!),
+        builder: (ctx, setModalState) {
+          final currentTopics = getTopicsForSubject(selectedSubjectId);
+          if (currentTopics.isNotEmpty && !currentTopics.any((t) => t['id'] == selectedTopicId)) {
+            selectedTopicId = currentTopics.first['id']!;
+            selectedTopicName = currentTopics.first['name']!;
+          }
+          return Padding(
+            padding: EdgeInsets.only(
+              left: 20,
+              right: 20,
+              top: 20,
+              bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        editIndex != null ? 'પ્રશ્ન એડિટ કરો' : 'નવો પ્રશ્ન ઉમેરો (Add MCQ)',
+                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFF0D253F)),
                       ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        value: selectedCorrect,
-                        decoration: const InputDecoration(labelText: 'સાચો વિકલ્પ', border: OutlineInputBorder()),
-                        items: const [
-                          DropdownMenuItem(value: 'A', child: Text('A')),
-                          DropdownMenuItem(value: 'B', child: Text('B')),
-                          DropdownMenuItem(value: 'C', child: Text('C')),
-                          DropdownMenuItem(value: 'D', child: Text('D')),
-                          DropdownMenuItem(value: 'E', child: Text('E')),
-                        ],
-                        onChanged: (val) => setModalState(() => selectedCorrect = val!),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                TextField(controller: optACtrl, decoration: const InputDecoration(labelText: 'વિકલ્પ A', border: OutlineInputBorder())),
-                const SizedBox(height: 8),
-                TextField(controller: optBCtrl, decoration: const InputDecoration(labelText: 'વિકલ્પ B', border: OutlineInputBorder())),
-                const SizedBox(height: 8),
-                TextField(controller: optCCtrl, decoration: const InputDecoration(labelText: 'વિકલ્પ C', border: OutlineInputBorder())),
-                const SizedBox(height: 8),
-                TextField(controller: optDCtrl, decoration: const InputDecoration(labelText: 'વિકલ્પ D', border: OutlineInputBorder())),
-                const SizedBox(height: 8),
-                TextField(controller: optECtrl, decoration: const InputDecoration(labelText: 'વિકલ્પ E', border: OutlineInputBorder())),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: expCtrl,
-                  decoration: const InputDecoration(labelText: 'જવાબની સમજૂતી (Explanation)', border: OutlineInputBorder()),
-                ),
-                const SizedBox(height: 16),
-                ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF0D253F),
-                    foregroundColor: Colors.white,
-                    minimumSize: const Size(double.infinity, 48),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(ctx)),
+                    ],
                   ),
-                  icon: const Icon(Icons.check, color: Color(0xFFFFC107)),
-                  label: Text(editIndex != null ? 'પ્રશ્ન અપડેટ કરો' : 'પ્રશ્ન સેવ કરો (Save Question)'),
-                  onPressed: () async {
-                    if (qCtrl.text.trim().isEmpty || optACtrl.text.trim().isEmpty) return;
-                    final qData = {
-                      'question': qCtrl.text.trim(),
-                      'optionA': optACtrl.text.trim(),
-                      'optionB': optBCtrl.text.trim(),
-                      'optionC': optCCtrl.text.trim(),
-                      'optionD': optDCtrl.text.trim(),
-                      'optionE': optECtrl.text.trim(),
-                      'correct': selectedCorrect,
-                      'subject': selectedSubject,
-                      'explanation': expCtrl.text.trim(),
-                    };
-
-                    Navigator.pop(ctx);
-                    if (editIndex != null) {
-                      _adminData.editQuestion(_selectedTestId, editIndex, qData);
-                      setState(() {});
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          backgroundColor: Color(0xFF2E7D32),
-                          content: Text('પ્રશ્ન સફળતાપૂર્વક અપડેટ થયો! ✅'),
+                  const Divider(),
+                  TextField(
+                    controller: qCtrl,
+                    maxLines: 2,
+                    decoration: const InputDecoration(labelText: 'પ્રશ્ન (Question Text)', border: OutlineInputBorder()),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 2,
+                        child: DropdownButtonFormField<String>(
+                          value: selectedSubjectId,
+                          isExpanded: true,
+                          decoration: const InputDecoration(labelText: 'વિષય (Subject)', border: OutlineInputBorder()),
+                          items: subjectItems
+                              .map((s) => DropdownMenuItem(
+                                    value: s['id']!,
+                                    child: Text(s['name']!, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5)),
+                                  ))
+                              .toList(),
+                          onChanged: (val) {
+                            if (val == null) return;
+                            setModalState(() {
+                              selectedSubjectId = val;
+                              selectedSubject = subjectItems.firstWhere((s) => s['id'] == val)['name']!;
+                              final nextTopics = getTopicsForSubject(val);
+                              if (nextTopics.isNotEmpty) {
+                                selectedTopicId = nextTopics.first['id']!;
+                                selectedTopicName = nextTopics.first['name']!;
+                              } else {
+                                selectedTopicId = '';
+                                selectedTopicName = '';
+                              }
+                            });
+                          },
                         ),
-                      );
-                    } else {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('પ્રશ્ન Firebase માં સેવ થઈ રહ્યો છે...')),
-                      );
-                      final success = await _adminData.addQuestion(_selectedTestId, qData);
-                      if (mounted) {
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          value: selectedCorrect,
+                          decoration: const InputDecoration(labelText: 'સાચો વિકલ્પ', border: OutlineInputBorder()),
+                          items: const [
+                            DropdownMenuItem(value: 'A', child: Text('A')),
+                            DropdownMenuItem(value: 'B', child: Text('B')),
+                            DropdownMenuItem(value: 'C', child: Text('C')),
+                            DropdownMenuItem(value: 'D', child: Text('D')),
+                            DropdownMenuItem(value: 'E', child: Text('E')),
+                          ],
+                          onChanged: (val) => setModalState(() => selectedCorrect = val!),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (currentTopics.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<String>(
+                      value: selectedTopicId,
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: 'ટોપિક (Syllabus Topic)', border: OutlineInputBorder()),
+                      items: currentTopics
+                          .map((t) => DropdownMenuItem(
+                                value: t['id']!,
+                                child: Text(t['name']!, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                              ))
+                          .toList(),
+                      onChanged: (val) {
+                        if (val == null) return;
+                        setModalState(() {
+                          selectedTopicId = val;
+                          selectedTopicName = currentTopics.firstWhere((t) => t['id'] == val)['name']!;
+                        });
+                      },
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  TextField(controller: optACtrl, decoration: const InputDecoration(labelText: 'વિકલ્પ A', border: OutlineInputBorder())),
+                  const SizedBox(height: 8),
+                  TextField(controller: optBCtrl, decoration: const InputDecoration(labelText: 'વિકલ્પ B', border: OutlineInputBorder())),
+                  const SizedBox(height: 8),
+                  TextField(controller: optCCtrl, decoration: const InputDecoration(labelText: 'વિકલ્પ C', border: OutlineInputBorder())),
+                  const SizedBox(height: 8),
+                  TextField(controller: optDCtrl, decoration: const InputDecoration(labelText: 'વિકલ્પ D', border: OutlineInputBorder())),
+                  const SizedBox(height: 8),
+                  TextField(controller: optECtrl, decoration: const InputDecoration(labelText: 'વિકલ્પ E', border: OutlineInputBorder())),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: expCtrl,
+                    decoration: const InputDecoration(labelText: 'જવાબની સમજૂતી (Explanation)', border: OutlineInputBorder()),
+                  ),
+                  const SizedBox(height: 16),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF0D253F),
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size(double.infinity, 48),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    icon: const Icon(Icons.check, color: Color(0xFFFFC107)),
+                    label: Text(editIndex != null ? 'પ્રશ્ન અપડેટ કરો' : 'પ્રશ્ન સેવ કરો (Save Question)'),
+                    onPressed: () async {
+                      if (qCtrl.text.trim().isEmpty || optACtrl.text.trim().isEmpty) return;
+                      final qData = {
+                        'question': qCtrl.text.trim(),
+                        'optionA': optACtrl.text.trim(),
+                        'optionB': optBCtrl.text.trim(),
+                        'optionC': optCCtrl.text.trim(),
+                        'optionD': optDCtrl.text.trim(),
+                        'optionE': optECtrl.text.trim(),
+                        'correct': selectedCorrect,
+                        'subject': selectedSubject,
+                        'topic': selectedTopicName,
+                        'topic_id': selectedTopicId,
+                        'explanation': expCtrl.text.trim(),
+                      };
+
+                      Navigator.pop(ctx);
+                      if (editIndex != null) {
+                        _adminData.editQuestion(_selectedTestId, editIndex, qData);
                         setState(() {});
-                        if (success) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              backgroundColor: Color(0xFF2E7D32),
-                              content: Text('પ્રશ્ન સફળતાપૂર્વક ઉમેરાયો અને સેવ થયો! ✅ (Firebase Synced)'),
-                            ),
-                          );
-                        } else {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              backgroundColor: Colors.redAccent,
-                              content: Text('પ્રશ્ન સેવ કરવામાં ક્ષતિ આવી. કૃપા કરીને પુનઃ પ્રયાસ કરો.'),
-                            ),
-                          );
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            backgroundColor: Color(0xFF2E7D32),
+                            content: Text('પ્રશ્ન સફળતાપૂર્વક અપડેટ થયો! ✅'),
+                          ),
+                        );
+                      } else {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('પ્રશ્ન Firebase માં સેવ થઈ રહ્યો છે...')),
+                        );
+                        final success = await _adminData.addQuestion(_selectedTestId, qData);
+                        if (mounted) {
+                          setState(() {});
+                          if (success) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                backgroundColor: Color(0xFF2E7D32),
+                                content: Text('પ્રશ્ન સફળતાપૂર્વક ઉમેરાયો અને સેવ થયો! ✅ (Firebase Synced)'),
+                              ),
+                            );
+                          } else {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                backgroundColor: Colors.redAccent,
+                                content: Text('પ્રશ્ન સેવ કરવામાં ક્ષતિ આવી. કૃપા કરીને પુનઃ પ્રયાસ કરો.'),
+                              ),
+                            );
+                          }
                         }
                       }
-                    }
-                  },
-                ),
-              ],
+                    },
+                  ),
+                ],
+              ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
@@ -569,21 +661,46 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
               ],
             ),
             const SizedBox(height: 14),
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF2E7D32),
-                foregroundColor: Colors.white,
-                minimumSize: const Size(double.infinity, 48),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-              icon: const Icon(Icons.upload_file),
-              label: const Text('Bulk MCQ Import (CSV ફાઈલ અપલોડ)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
-              onPressed: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const BulkMcqImportScreen()),
-                ).then((_) => setState(() {}));
-              },
+            Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF2E7D32),
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size(0, 48),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    icon: const Icon(Icons.upload_file, size: 18),
+                    label: const Text('CSV અપલોડ (Bulk)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => const BulkMcqImportScreen()),
+                      ).then((_) => setState(() {}));
+                    },
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF0D253F),
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size(0, 48),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    icon: const Icon(Icons.menu_book, size: 18, color: Color(0xFFFFC107)),
+                    label: const Text('સિલેબસ એડિટ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
+                    onPressed: () {
+                      setState(() => _currentIndex = 2);
+                      if (_adminData.syllabusSubjects.isEmpty && !_isLoadingSyllabus) {
+                        _loadSyllabusOnly();
+                      }
+                    },
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 18),
 
