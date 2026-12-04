@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../admin_data_manager.dart';
 import 'admin_login_screen.dart';
+import 'bulk_mcq_import_screen.dart';
 
 class AdminDashboardScreen extends StatefulWidget {
   const AdminDashboardScreen({super.key});
@@ -566,6 +567,23 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                 _buildMetricCard('પ્રશ્નો બેંક', '$totalQuestions MCQs', Icons.menu_book, const Color(0xFF2E7D32)),
                 _buildMetricCard('પેન્ડિંગ ઉપાડ', '$pendingCount વિનંતીઓ', Icons.payments, const Color(0xFFE65100)),
               ],
+            ),
+            const SizedBox(height: 14),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF2E7D32),
+                foregroundColor: Colors.white,
+                minimumSize: const Size(double.infinity, 48),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              icon: const Icon(Icons.upload_file),
+              label: const Text('Bulk MCQ Import (CSV ફાઈલ અપલોડ)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const BulkMcqImportScreen()),
+                ).then((_) => setState(() {}));
+              },
             ),
             const SizedBox(height: 18),
 
@@ -1277,9 +1295,14 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       backgroundColor: const Color(0xFF2E7D32),
                       foregroundColor: Colors.white,
                     ),
-                    icon: const Icon(Icons.cloud_upload, size: 22),
-                    tooltip: 'ઇમ્પોર્ટ મોક ટેસ્ટ અને 200 MCQs (JSON / CSV)',
-                    onPressed: () => _showBulkUploadDialog(createNewTest: true),
+                    icon: const Icon(Icons.upload_file, size: 22),
+                    tooltip: 'Bulk MCQ Import (CSV)',
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => const BulkMcqImportScreen()),
+                      ).then((_) => setState(() {}));
+                    },
                   ),
                   const SizedBox(width: 6),
                   Column(

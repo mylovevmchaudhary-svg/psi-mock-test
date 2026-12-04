@@ -1,8 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
+import 'bulk_mcq_import.dart';
 import 'firebase_vault.dart';
 import 'official_syllabus_master.dart';
+
+export 'bulk_mcq_import.dart';
 
 class ImportValidationResult {
   final bool isValid;
@@ -1350,5 +1353,251 @@ $code,"$title",1,180,200,2,"$subj","$topic","જો CAT = 24 અને DOG = 26 
     final ok2 = await _firestoreDelete('topics', topicId);
     syllabusTopics[subjectId]?.removeWhere((t) => t['id'] == topicId);
     return ok1 || ok2;
+  }
+
+  /// Helper: Firestore upsert with exponential backoff retry (up to 3 attempts)
+  Future<bool> _firestoreSetWithRetry(String collection, String docId, Map<String, dynamic> data) async {
+    for (int attempt = 0; attempt < 3; attempt++) {
+      final ok = await _firestoreSet(collection, docId, data);
+      if (ok) return true;
+      if (attempt < 2) {
+        await Future.delayed(Duration(milliseconds: 250 * (attempt + 1)));
+      }
+    }
+    return false;
+  }
+
+  /// Executes 13-Column Bulk CSV MCQ Import with:
+  /// - Strict Admin Authorization check
+  /// - SHA-256 deduplication (exam_id | topic_id | question) without overwriting existing questions
+  /// - Existing mock_test verification (does NOT auto-create mock tests unless explicitly opted in)
+  /// - Safe chunked batching + retry handling for failed records
+  Future<BulkImportResult> executeBulkCsvImport({
+    required List<BulkParsedQuestion> questions,
+    String? overrideTestId,
+    bool createMissingMockTests = false,
+    void Function(int processed, int total, String status)? onProgress,
+  }) async {
+    if (adminToken == null || adminEmail == null) {
+      return BulkImportResult(
+        totalAttempted: questions.length,
+        successCount: 0,
+        duplicateCount: 0,
+        failedCount: questions.length,
+        mappedCount: 0,
+        failedQuestions: questions,
+        importErrors: const [
+          BulkCsvRowError(
+            rowNumber: 0,
+            field: 'auth',
+            message: 'Unauthorized: ફક્ત અધિકૃત એડમિન જ MCQs ઇમ્પોર્ટ કરી શકે છે.',
+          ),
+        ],
+      );
+    }
+
+    onProgress?.call(0, questions.length, 'હાલના પ્રશ્નો અને મોક ટેસ્ટ્સ ચકાસાઈ રહ્યા છે...');
+
+    // 1. Fetch existing questions for SHA-256 duplicate prevention
+    final existingQDocs = await _firestoreList('questions', pageSize: 2000);
+    final Map<String, String> existingHashToId = {};
+    for (final doc in existingQDocs) {
+      final qId = doc['id']?.toString() ?? '';
+      if (qId.isEmpty) continue;
+      final storedHash = doc['question_hash']?.toString() ?? '';
+      if (storedHash.isNotEmpty) {
+        existingHashToId[storedHash] = qId;
+      }
+      final exId = doc['exam_id']?.toString() ?? '';
+      final topId = doc['topic_id']?.toString() ?? '';
+      final qText = doc['question_text']?.toString() ?? '';
+      if (exId.isNotEmpty && topId.isNotEmpty && qText.isNotEmpty) {
+        final computed = BulkMcqCsvEngine.computeHash(exId, topId, qText);
+        existingHashToId.putIfAbsent(computed, () => qId);
+      }
+    }
+
+    // 2. Fetch existing mock_tests and mock_test_questions mappings
+    final existingTestDocs = await _firestoreList('mock_tests', pageSize: 300);
+    final Map<String, Map<String, dynamic>> existingTestsById = {};
+    for (final t in existingTestDocs) {
+      final id = t['id']?.toString() ?? '';
+      if (id.isNotEmpty) existingTestsById[id] = t;
+    }
+
+    final existingMtqDocs = await _firestoreList('mock_test_questions', pageSize: 2000);
+    final Set<String> existingMappings = {}; // "testId|questionId"
+    final Map<String, int> maxPositionByTest = {};
+    final Map<String, int> countByTest = {};
+    for (final m in existingMtqDocs) {
+      final tId = m['test_id']?.toString() ?? '';
+      final qId = m['question_id']?.toString() ?? '';
+      if (tId.isEmpty || qId.isEmpty) continue;
+      existingMappings.add('$tId|$qId');
+      countByTest[tId] = (countByTest[tId] ?? 0) + 1;
+      final pos = _safeInt(m['position'], 0);
+      if (pos > (maxPositionByTest[tId] ?? 0)) {
+        maxPositionByTest[tId] = pos;
+      }
+    }
+
+    // 3. Optionally create missing mock tests ONLY if explicitly requested
+    final Set<String> missingTestsNotCreated = {};
+    if (createMissingMockTests) {
+      final Map<String, BulkParsedQuestion> firstByTest = {};
+      for (final q in questions) {
+        final effTestId = (overrideTestId != null && overrideTestId.isNotEmpty) ? overrideTestId : q.testId;
+        if (effTestId.isNotEmpty && !existingTestsById.containsKey(effTestId)) {
+          firstByTest.putIfAbsent(effTestId, () => q);
+        }
+      }
+      for (final entry in firstByTest.entries) {
+        final tId = entry.key;
+        final sampleQ = entry.value;
+        final normEx = BulkMcqCsvEngine.normalizeExamId(sampleQ.examId) == 'psi' ? 'gujarat_psi' : 'gujarat_lrd';
+        final created = await _firestoreSetWithRetry('mock_tests', tId, {
+          'id': tId,
+          'exam_id': normEx,
+          'title': tId,
+          'description': 'CSV Bulk Import Mock Test',
+          'is_free': false,
+          'duration_minutes': 180,
+          'total_questions': 0,
+          'total_marks': 0,
+          'positive_marks': 1.0,
+          'negative_marks': 0.25,
+          'created_at': DateTime.now().toIso8601String(),
+        });
+        if (created) {
+          existingTestsById[tId] = {'id': tId, 'exam_id': normEx};
+        }
+      }
+    } else {
+      for (final q in questions) {
+        final effTestId = (overrideTestId != null && overrideTestId.isNotEmpty) ? overrideTestId : q.testId;
+        if (effTestId.isNotEmpty && !existingTestsById.containsKey(effTestId)) {
+          missingTestsNotCreated.add(effTestId);
+        }
+      }
+    }
+
+    int successCount = 0;
+    int duplicateCount = 0;
+    int failedCount = 0;
+    int mappedCount = 0;
+    final List<BulkParsedQuestion> failedQuestions = [];
+    final List<BulkCsvRowError> importErrors = [];
+    final Set<String> affectedTestIds = {};
+
+    // 4. Process in safe chunks of 15 concurrent writes
+    const int chunkSize = 15;
+    for (int start = 0; start < questions.length; start += chunkSize) {
+      final end = (start + chunkSize > questions.length) ? questions.length : start + chunkSize;
+      final chunk = questions.sublist(start, end);
+
+      await Future.wait(chunk.map((q) async {
+        final effTestId = (overrideTestId != null && overrideTestId.isNotEmpty) ? overrideTestId : q.testId;
+        String finalQuestionId;
+
+        if (existingHashToId.containsKey(q.questionHash)) {
+          // Duplicate in Firestore: DO NOT overwrite existing question
+          finalQuestionId = existingHashToId[q.questionHash]!;
+          duplicateCount++;
+        } else {
+          finalQuestionId = 'q_${q.questionHash.substring(0, 16)}';
+          final normEx = BulkMcqCsvEngine.normalizeExamId(q.examId) == 'psi' ? 'gujarat_psi' : 'gujarat_lrd';
+          final qDoc = {
+            'id': finalQuestionId,
+            'question_hash': q.questionHash,
+            'exam_id': normEx,
+            'subject': q.subject,
+            'topic': q.topic,
+            'topic_id': q.topicId,
+            'question_text': q.question,
+            'options': q.options,
+            'correct_option_index': q.correctAnswerIndex,
+            'correct_option': q.correctLetter,
+            'explanation': q.explanation,
+            'difficulty': q.difficulty,
+            'language': 'Gujarati',
+            'marks': 1.0,
+            'created_at': DateTime.now().toIso8601String(),
+          };
+
+          final saved = await _firestoreSetWithRetry('questions', finalQuestionId, qDoc);
+          if (!saved) {
+            failedCount++;
+            failedQuestions.add(q);
+            importErrors.add(BulkCsvRowError(
+              rowNumber: q.rowNumber,
+              field: 'firestore',
+              message: 'પ્રશ્ન Firestore માં સેવ થઈ શક્યો નથી (નેટવર્ક ક્ષતિ).',
+              questionPreview: q.question,
+            ));
+            return;
+          }
+          existingHashToId[q.questionHash] = finalQuestionId;
+          successCount++;
+        }
+
+        // Map to mock_test_questions if test_id is valid and exists
+        if (effTestId.isNotEmpty) {
+          if (missingTestsNotCreated.contains(effTestId)) {
+            importErrors.add(BulkCsvRowError(
+              rowNumber: q.rowNumber,
+              field: 'test_id',
+              message: 'મોક ટેસ્ટ "$effTestId" Firestore માં નથી (નવો ટેસ્ટ બનાવવાનો વિકલ્પ ચાલુ નથી).',
+              questionPreview: q.question,
+            ));
+          } else if (!existingMappings.contains('$effTestId|$finalQuestionId')) {
+            final nextPos = (maxPositionByTest[effTestId] ?? 0) + 1;
+            maxPositionByTest[effTestId] = nextPos;
+            final mtqId = 'mtq_${effTestId}_$finalQuestionId';
+            final mapped = await _firestoreSetWithRetry('mock_test_questions', mtqId, {
+              'id': mtqId,
+              'test_id': effTestId,
+              'question_id': finalQuestionId,
+              'position': nextPos,
+              'marks': 1.0,
+              'created_at': DateTime.now().toIso8601String(),
+            });
+            if (mapped) {
+              existingMappings.add('$effTestId|$finalQuestionId');
+              countByTest[effTestId] = (countByTest[effTestId] ?? 0) + 1;
+              affectedTestIds.add(effTestId);
+              mappedCount++;
+            } else {
+              importErrors.add(BulkCsvRowError(
+                rowNumber: q.rowNumber,
+                field: 'mock_test_questions',
+                message: 'પ્રશ્ન ટેસ્ટ "$effTestId" સાથે મેપ થઈ શક્યો નથી.',
+                questionPreview: q.question,
+              ));
+            }
+          }
+        }
+      }));
+
+      onProgress?.call(end, questions.length, 'પ્રશ્નો સેવ થઈ રહ્યા છે... ($end / ${questions.length})');
+    }
+
+    // 5. Update total_questions & total_marks on affected mock_tests
+    for (final tId in affectedTestIds) {
+      final totalQ = countByTest[tId] ?? 0;
+      await _firestoreSetWithRetry('mock_tests', tId, {
+        'total_questions': totalQ,
+        'total_marks': totalQ,
+      });
+    }
+
+    return BulkImportResult(
+      totalAttempted: questions.length,
+      successCount: successCount,
+      duplicateCount: duplicateCount,
+      failedCount: failedCount,
+      mappedCount: mappedCount,
+      failedQuestions: failedQuestions,
+      importErrors: importErrors,
+    );
   }
 }

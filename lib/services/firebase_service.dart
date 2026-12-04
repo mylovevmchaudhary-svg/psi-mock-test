@@ -483,6 +483,7 @@ class FirebaseService {
       options: optionsList,
       correctOptionIndex: correctIdx,
       explanation: item['explanation']?.toString() ?? '',
+      topic: item['topic']?.toString(),
       topicId: item['topic_id']?.toString(),
       examId: item['exam_id']?.toString(),
       difficulty: item['difficulty']?.toString(),

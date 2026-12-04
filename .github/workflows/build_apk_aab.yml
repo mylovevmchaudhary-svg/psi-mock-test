@@ -99,6 +99,7 @@ jobs:
           
           cp -rf ../android_branding/mipmap-* android/app/src/main/res/
           flutter pub get
+          flutter test test/bulk_mcq_import_test.dart
           mkdir -p ../build/symbols
           flutter build apk --release --obfuscate --split-debug-info=../build/symbols
           mkdir -p ../build/app/outputs/flutter-apk/
