@@ -126,25 +126,41 @@ class AdminDataManager {
     return res;
   }
 
-  Future<List<Map<String, dynamic>>> _firestoreList(String collection, {int pageSize = 300}) async {
+  Future<List<Map<String, dynamic>>> _firestoreList(String collection, {int pageSize = 500}) async {
     final List<Map<String, dynamic>> docs = [];
+    final client = HttpClient();
+    client.connectionTimeout = const Duration(seconds: 12);
     try {
-      final uri = Uri.parse('$firestoreUrl/$collection?pageSize=$pageSize&key=$apiKey');
-      final client = HttpClient();
-      client.connectionTimeout = const Duration(seconds: 10);
-      final req = await client.getUrl(uri);
-      final res = await req.close();
-      final body = await res.transform(utf8.decoder).join();
-      if (res.statusCode >= 200 && res.statusCode < 300) {
-        final Map<String, dynamic> json = jsonDecode(body);
-        final rawDocs = json['documents'];
-        if (rawDocs is List) {
-          for (final d in rawDocs) {
-            if (d is Map<String, dynamic>) docs.add(_decodeDoc(d));
+      String? pageToken;
+      final int safePageSize = pageSize > 1000 ? 1000 : pageSize;
+      for (int page = 0; page < 50; page++) {
+        final tokenParam = pageToken != null ? '&pageToken=${Uri.encodeComponent(pageToken)}' : '';
+        final uri = Uri.parse('$firestoreUrl/$collection?pageSize=$safePageSize$tokenParam&key=$apiKey');
+        final req = await client.getUrl(uri);
+        final res = await req.close();
+        final body = await res.transform(utf8.decoder).join();
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          final Map<String, dynamic> json = jsonDecode(body);
+          final rawDocs = json['documents'];
+          if (rawDocs is List) {
+            for (final d in rawDocs) {
+              if (d is Map<String, dynamic>) docs.add(_decodeDoc(d));
+            }
           }
+          final next = json['nextPageToken'];
+          if (next is String && next.isNotEmpty) {
+            pageToken = next;
+          } else {
+            break;
+          }
+        } else {
+          break;
         }
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      client.close();
+    }
     return docs;
   }
 

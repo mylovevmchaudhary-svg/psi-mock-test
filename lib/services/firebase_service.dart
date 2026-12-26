@@ -136,31 +136,45 @@ class FirebaseService {
     return null;
   }
 
-  /// List documents in a Firestore collection
-  Future<List<Map<String, dynamic>>> _firestoreListDocs(String collection, {int pageSize = 300}) async {
+  /// List all documents in a Firestore collection (with nextPageToken pagination)
+  Future<List<Map<String, dynamic>>> _firestoreListDocs(String collection, {int pageSize = 500}) async {
     final List<Map<String, dynamic>> docs = [];
+    final client = HttpClient();
+    client.connectionTimeout = const Duration(seconds: 10);
     try {
-      final uri = Uri.parse('$firestoreUrl/$collection?pageSize=$pageSize&key=$apiKey');
-      final client = HttpClient();
-      client.connectionTimeout = const Duration(seconds: 8);
-      final request = await client.getUrl(uri);
-      final response = await request.close();
-      final body = await response.transform(utf8.decoder).join();
-      if (response.statusCode >= 200 && response.statusCode < 300) {
-        final Map<String, dynamic> jsonResp = jsonDecode(body);
-        final rawDocs = jsonResp['documents'];
-        if (rawDocs is List) {
-          for (final d in rawDocs) {
-            if (d is Map<String, dynamic>) {
-              docs.add(_decodeDoc(d));
+      String? pageToken;
+      final int safePageSize = pageSize > 1000 ? 1000 : pageSize;
+      for (int page = 0; page < 50; page++) {
+        final tokenParam = pageToken != null ? '&pageToken=${Uri.encodeComponent(pageToken)}' : '';
+        final uri = Uri.parse('$firestoreUrl/$collection?pageSize=$safePageSize$tokenParam&key=$apiKey');
+        final request = await client.getUrl(uri);
+        final response = await request.close();
+        final body = await response.transform(utf8.decoder).join();
+        if (response.statusCode >= 200 && response.statusCode < 300) {
+          final Map<String, dynamic> jsonResp = jsonDecode(body);
+          final rawDocs = jsonResp['documents'];
+          if (rawDocs is List) {
+            for (final d in rawDocs) {
+              if (d is Map<String, dynamic>) {
+                docs.add(_decodeDoc(d));
+              }
             }
           }
+          final next = jsonResp['nextPageToken'];
+          if (next is String && next.isNotEmpty) {
+            pageToken = next;
+          } else {
+            break;
+          }
+        } else {
+          debugPrint('[FirebaseService] List $collection failed [Status ${response.statusCode}]: $body');
+          break;
         }
-      } else {
-        debugPrint('[FirebaseService] List $collection failed [Status ${response.statusCode}]: $body');
       }
     } catch (e) {
       debugPrint('[FirebaseService] List $collection network error: $e');
+    } finally {
+      client.close();
     }
     return docs;
   }
